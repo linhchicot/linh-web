@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Linh Web — Open Agentic Web</title>
+<link rel="agent-manifest" href="agent-manifest.json">
+<style>body{font-family:system-ui;max-width:860px;margin:2rem auto;padding:0 1rem;background:#111;color:#eee}input,textarea,button{width:100%;margin:.3rem 0;padding:.6rem;border-radius:8px;border:1px solid #444;background:#1c1c1c;color:#eee}button{background:#e87722;color:#111;font-weight:700;cursor:pointer}pre{white-space:pre-wrap;background:#1c1c1c;padding:1rem;border-radius:8px;max-height:320px;overflow:auto}a{color:#f5a65b}.card{border:1px solid #333;border-radius:12px;padding:1rem;margin:1rem 0}</style></head>
+<body>
+<h1>🐱 Linh Web</h1>
+<p>Agents that read web pages as <b>text/DOM, not screenshots</b> — human-controlled toggle, no auto-approve.
+This site publishes an <a href="agent-manifest.json">agent-manifest.json</a> and
+<a href="linh-web.network.json">network definition</a> for the Open Agentic Web.
+Companion Chrome extension (v0.4.0) source is in the same repository.</p>
+
+<div class="card"><h2>Runtime: page_reader (in-browser)</h2>
+<p>Paste page HTML or use the sample article. The extractor returns structured text — title, headings, links, forms — exactly like the extension does in Chrome.</p>
+<button id="sample">Load sample page</button>
+<textarea id="html" rows="6" placeholder="Paste HTML here"></textarea>
+<button id="extract">Extract as structured text</button>
+<pre id="out">Result appears here.</pre></div>
+
+<div class="card"><h2>Ask the front agent (BYOK)</h2>
+<p>Optional: bring your own OpenAI-compatible router. Your key stays in this browser tab and is sent only to the router you choose. Without a key, answers are extractive quotes from the extracted text.</p>
+<input id="router" placeholder="Router base URL e.g. https://api.openai.com/v1">
+<input id="model" placeholder="Model name">
+<input id="key" type="password" placeholder="API key (optional)">
+<input id="q" placeholder="Ask about the extracted page…">
+<button id="ask">Ask page_reader</button>
+<pre id="ans"></pre></div>
+
+<script>
+let extracted="";
+document.getElementById('sample').onclick=()=>{document.getElementById('html').value=`<html><head><title>Sample News</title></head><body><h1>Agents read text</h1><p>Screenshot browsing is slow and token-heavy. DOM text is structured and cheap.</p><h2>Safety</h2><p>The human keeps the toggle. Approval buttons are never auto-tapped.</p><a href="https://example.com">Example link</a><form><input name="q"><input type="password" name="pw"></form></body></html>`;};
+document.getElementById('extract').onclick=()=>{
+ const doc=new DOMParser().parseFromString(document.getElementById('html').value,'text/html');
+ const lines=[`TITLE: ${doc.title}`];
+ doc.querySelectorAll('h1,h2,h3').forEach(h=>lines.push(`HEADING: ${h.textContent.trim()}`));
+ doc.querySelectorAll('p').forEach(p=>lines.push(`TEXT: ${p.textContent.trim()}`));
+ doc.querySelectorAll('a[href]').forEach(a=>lines.push(`LINK: ${a.textContent.trim()} -> ${a.getAttribute('href')}`));
+ doc.querySelectorAll('input').forEach(i=>lines.push(`FORM FIELD: ${i.name||''} type=${i.type}${i.type==='password'?' (refused by actor)':''}`));
+ extracted=lines.join('\n');document.getElementById('out').textContent=extracted;};
+document.getElementById('ask').onclick=async()=>{
+ const q=document.getElementById('q').value, ans=document.getElementById('ans');
+ if(!extracted){ans.textContent='Extract a page first.';return;}
+ const key=document.getElementById('key').value, router=document.getElementById('router').value.replace(/\/$/,''), model=document.getElementById('model').value;
+ if(key&&router&&model){
+   ans.textContent='Asking router…';
+   try{const r=await fetch(router+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify({model,messages:[{role:'system',content:'Answer only from this extracted page text. Never invent content.\n'+extracted},{role:'user',content:q}]})});
+   const j=await r.json();ans.textContent=j.choices?.[0]?.message?.content||JSON.stringify(j).slice(0,500);}
+   catch(e){ans.textContent='Router error: '+e.message;}
+ } else {
+   const hits=extracted.split('\n').filter(l=>q.toLowerCase().split(/\W+/).some(w=>w.length>3&&l.toLowerCase().includes(w)));
+   ans.textContent=hits.length?('From the page:\n'+hits.join('\n')):'No matching lines in the extracted text. (Add a BYOK router for full answers.)';
+ }};
+</script></body></html>
