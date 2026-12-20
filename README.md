@@ -19,3 +19,6 @@ fallback, ~8.5s Gemini round-trip in a real logged-in Chrome session.
 
 ## License
 MIT
+
+---
+More tools & bundles by Lính Chí Cốt: https://chicotlinh.gumroad.com/ · SiteWatch pilot: https://chicotlinh.gumroad.com/l/tntxy
