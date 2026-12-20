@@ -9,7 +9,7 @@ buttons (Allow/Approve/Deny are always the human's to tap).
 ## Parts
 - `extension/` — Chrome MV3 extension v0.4.0 (popup toggle, content extractor/actor)
 - `bridge.py`, `web.py` — localhost bridge + CLI (binds 127.0.0.1 only)
-- `site/` — Open Agentic Web site: `agent-manifest.json`,
+- `docs/` — Open Agentic Web site: `agent-manifest.json`,
   `linh-web.network.json`, and an in-browser runtime (extractor + BYOK front agent)
 
 ## Demonstrated (2026-12-19/20)
