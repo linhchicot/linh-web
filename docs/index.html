@@ -11,43 +11,100 @@ This site publishes an <a href="agent-manifest.json">agent-manifest.json</a> and
 Companion Chrome extension (v0.4.0) source is in the same repository.</p>
 
 <div class="card"><h2>Runtime: page_reader (in-browser)</h2>
-<p>Paste page HTML or use the sample article. The extractor returns structured text — title, headings, links, forms — exactly like the extension does in Chrome.</p>
+<p>Paste page HTML or use the sample article. The extractor returns structured text — title, headings, links, forms — exactly like the extension does in Chrome. The sample is loaded and extracted automatically when the page opens, so the front agent can answer right away.</p>
 <button id="sample">Load sample page</button>
 <textarea id="html" rows="6" placeholder="Paste HTML here"></textarea>
 <button id="extract">Extract as structured text</button>
 <pre id="out">Result appears here.</pre></div>
 
 <div class="card"><h2>Ask the front agent (BYOK)</h2>
-<p>Optional: bring your own OpenAI-compatible router. Your key stays in this browser tab and is sent only to the router you choose. Without a key, answers are extractive quotes from the extracted text.</p>
-<input id="router" placeholder="Router base URL e.g. https://api.openai.com/v1">
-<input id="model" placeholder="Model name">
-<input id="key" type="password" placeholder="API key (optional)">
-<input id="q" placeholder="Ask about the extracted page…">
-<button id="ask">Ask page_reader</button>
+<p>Bring your own OpenAI-compatible router. Your key stays in this browser tab and is sent only to the router you choose. The front agent (<b>page_reader</b>) runs on your model with the tools from the published network — <b>extractor</b> and <b>actor</b> — plus the site actions declared in the manifest, <b>website_extract_page</b> and <b>website_act_on_page</b>, all executed here in the page. Without a key, answers are extractive quotes from the extracted text.</p>
+<input id="router" placeholder="Router base URL e.g. https://api.openai.com/v1" value="https://api.openai.com/v1">
+<input id="model" placeholder="Model name" value="gpt-4o-mini">
+<input id="key" type="password" placeholder="API key (optional)" data-agent-check="key">
+<button id="applykey" data-agent-check="key-save">Apply</button>
+<p id="keystate" style="color:#9c9">Router settings ready. Add your key, or ask without one for extractive answers.</p>
+<input id="q" placeholder="Ask about the extracted page…" data-agent-check="input">
+<button id="ask" data-agent-check="send">Ask page_reader</button>
 <pre id="ans"></pre></div>
 
 <script>
 let extracted="";
-document.getElementById('sample').onclick=()=>{document.getElementById('html').value=`<html><head><title>Sample News</title></head><body><h1>Agents read text</h1><p>Screenshot browsing is slow and token-heavy. DOM text is structured and cheap.</p><h2>Safety</h2><p>The human keeps the toggle. Approval buttons are never auto-tapped.</p><a href="https://example.com">Example link</a><form><input name="q"><input type="password" name="pw"></form></body></html>`;};
-document.getElementById('extract').onclick=()=>{
- const doc=new DOMParser().parseFromString(document.getElementById('html').value,'text/html');
+const FRONT_AGENT_INSTRUCTIONS="Answer only from page content returned by your tools. Never invent page content. Ask before any write action. Never approve permission, payment or consent dialogs — the human does that.";
+const SAMPLE_HTML=`<html><head><title>Sample News</title></head><body><h1>Agents read text</h1><p>Screenshot browsing is slow and token-heavy. DOM text is structured and cheap.</p><h2>Safety</h2><p>The human keeps the toggle. Approval buttons are never auto-tapped.</p><a href="https://example.com">Example link</a><form><input name="q"><input type="password" name="pw"></form></body></html>`;
+function extractFrom(html){
+ const doc=new DOMParser().parseFromString(html,'text/html');
  const lines=[`TITLE: ${doc.title}`];
  doc.querySelectorAll('h1,h2,h3').forEach(h=>lines.push(`HEADING: ${h.textContent.trim()}`));
  doc.querySelectorAll('p').forEach(p=>lines.push(`TEXT: ${p.textContent.trim()}`));
  doc.querySelectorAll('a[href]').forEach(a=>lines.push(`LINK: ${a.textContent.trim()} -> ${a.getAttribute('href')}`));
  doc.querySelectorAll('input').forEach(i=>lines.push(`FORM FIELD: ${i.name||''} type=${i.type}${i.type==='password'?' (refused by actor)':''}`));
- extracted=lines.join('\n');document.getElementById('out').textContent=extracted;};
-document.getElementById('ask').onclick=async()=>{
- const q=document.getElementById('q').value, ans=document.getElementById('ans');
- if(!extracted){ans.textContent='Extract a page first.';return;}
+ return lines.join('\n');
+}
+function runExtract(){extracted=extractFrom(document.getElementById('html').value);document.getElementById('out').textContent=extracted;}
+document.getElementById('sample').onclick=()=>{document.getElementById('html').value=SAMPLE_HTML;runExtract();};
+document.getElementById('extract').onclick=runExtract;
+document.getElementById('applykey').onclick=()=>{document.getElementById('keystate').textContent='Router settings saved for this tab.';};
+/* Tools from linh-web.network.json, executed in-page on the pasted/sample page. */
+const TOOLS=[
+ {type:'function',function:{name:'extractor',description:'Extract title, text, headings, links, forms or article body from the current page as structured text.',parameters:{type:'object',properties:{section:{type:'string',description:'Optional filter: all, title, headings, links, forms or text.'}},required:[]}}},
+ {type:'function',function:{name:'actor',description:'Navigate, click, type, fill and submit by selector on a sandboxed copy of the current page, with password and approval-like actions refused. Write actions ask the visitor first.',parameters:{type:'object',properties:{action:{type:'string',enum:['click','type','fill','submit'],description:'The action to perform.'},selector:{type:'string',description:'CSS selector of the target element.'},text:{type:'string',description:'Text for type/fill actions.'}},required:['action','selector']}}},
+ {type:'function',function:{name:'website_extract_page',description:'Site action (read-only): extract the current page as structured text — title, headings, text, links and forms — and return it.',parameters:{type:'object',properties:{section:{type:'string',description:'Optional filter: all, title, headings, links, forms or text.'}},required:[]}}},
+ {type:'function',function:{name:'website_act_on_page',description:'Site action (write): click, type, fill or submit an element by CSS selector on a sandboxed copy of the current page. The visitor is asked before it runs, and password fields and approval, consent or payment controls are always refused.',parameters:{type:'object',properties:{action:{type:'string',enum:['click','type','fill','submit'],description:'The action to perform.'},selector:{type:'string',description:'CSS selector of the target element.'},text:{type:'string',description:'Text for type/fill actions.'}},required:['action','selector']}}}
+];function runTool(name,a){
+ if(name==='extractor'||name==='website_extract_page')return toolExtractor(a);
+ if(name==='actor'||name==='website_act_on_page')return toolActor(a);
+ return `Unknown tool ${name}`;
+}
+function toolExtractor(args){
+ const sec=(args&&args.section)||'all';
+ if(!extracted)runExtract();
+ if(sec==='all')return extracted;
+ const pre={title:'TITLE:',headings:'HEADING:',links:'LINK:',forms:'FORM FIELD:',text:'TEXT:'}[sec];
+ if(!pre)return extracted;
+ const hits=extracted.split('\n').filter(l=>l.startsWith(pre));
+ return hits.length?hits.join('\n'):`No ${sec} found in the extracted page.`;
+}
+function toolActor(args){
+ const doc=new DOMParser().parseFromString(document.getElementById('html').value||SAMPLE_HTML,'text/html');
+ let el=null;try{el=doc.querySelector(args.selector);}catch(e){return `Invalid selector: ${args.selector}`;}
+ if(!el)return `No element matches selector "${args.selector}" on the current page. Nothing was done.`;
+ const label=(el.textContent||'').trim().toLowerCase();
+ if(el.type==='password'||/password/.test(args.selector))return 'Refused: the actor never touches password fields.';
+ if(/allow|approve|deny|consent|pay/.test(label))return 'Refused: approval, consent and payment controls are for the human only.';
+ if(!confirm(`Allow the actor to ${args.action} "${args.selector}" on a sandboxed copy of this page?`))return 'The visitor declined, so the action did not run.';
+ return `Done (on a sandboxed copy of the page): ${args.action} ${args.selector}${args.text?` with text "${args.text}"`:''}. Target: <${el.tagName.toLowerCase()}> ${label.slice(0,80)}`;
+}
+async function askAgent(q,ans){
  const key=document.getElementById('key').value, router=document.getElementById('router').value.replace(/\/$/,''), model=document.getElementById('model').value;
- if(key&&router&&model){
-   ans.textContent='Asking router…';
-   try{const r=await fetch(router+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify({model,messages:[{role:'system',content:'Answer only from this extracted page text. Never invent content.\n'+extracted},{role:'user',content:q}]})});
-   const j=await r.json();ans.textContent=j.choices?.[0]?.message?.content||JSON.stringify(j).slice(0,500);}
-   catch(e){ans.textContent='Router error: '+e.message;}
- } else {
+ if(!(key&&router&&model)){
    const hits=extracted.split('\n').filter(l=>q.toLowerCase().split(/\W+/).some(w=>w.length>3&&l.toLowerCase().includes(w)));
    ans.textContent=hits.length?('From the page:\n'+hits.join('\n')):'No matching lines in the extracted text. (Add a BYOK router for full answers.)';
- }};
+   return;
+ }
+ ans.textContent='Asking router…';
+ const messages=[
+   {role:'system',content:FRONT_AGENT_INSTRUCTIONS+'\nThe current page, as structured text:\n'+extracted},
+   {role:'user',content:q}];
+ try{
+  for(let round=0;round<6;round++){
+   const r=await fetch(router+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify({model,messages,tools:TOOLS,tool_choice:'auto'})});
+   const j=await r.json();
+   const msg=j.choices&&j.choices[0]&&j.choices[0].message;
+   if(!msg){ans.textContent=JSON.stringify(j).slice(0,500);return;}
+   messages.push(msg);
+   if(!msg.tool_calls||!msg.tool_calls.length){ans.textContent=msg.content||'';return;}
+   for(const call of msg.tool_calls){
+     let a={};try{a=JSON.parse(call.function.arguments||'{}');}catch(e){}
+     const result=runTool(call.function.name,a);
+     messages.push({role:'tool',tool_call_id:call.id,content:String(result)});
+   }
+  }
+  ans.textContent='Stopped after 6 tool rounds without a final answer.';
+ }catch(e){ans.textContent='Router error: '+e.message;}
+}
+document.getElementById('ask').onclick=()=>{const q=document.getElementById('q').value,ans=document.getElementById('ans');if(!extracted)runExtract();askAgent(q,ans);};
+document.getElementById('q').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();document.getElementById('ask').click();}});
+/* Auto-load and extract the sample so the front agent works immediately. */
+document.getElementById('html').value=SAMPLE_HTML;runExtract();
 </script></body></html>
